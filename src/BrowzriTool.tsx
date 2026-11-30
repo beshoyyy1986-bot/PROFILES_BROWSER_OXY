@@ -1,0 +1,137 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { makeApi, type PublicConfig, type PublicState } from "./api";
+
+type ViewMode = "wide" | "phone";
+interface SlotForm { enabled: boolean; start_url: string; proxy_mode: "none" | "site" | "custom"; country: string; custom_proxy: string; cookies: string }
+
+const readView = (): ViewMode => { try { return localStorage.getItem("bz_view") === "phone" ? "phone" : "wide"; } catch { return "wide"; } };
+
+export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: string; header?: boolean }) {
+  const api = useMemo(() => makeApi(apiBase), [apiBase]);
+  const [cfg, setCfg] = useState<PublicConfig | null>(null);
+  const [state, setState] = useState<PublicState | null>(null);
+  const [view, setViewState] = useState<ViewMode>(readView);
+  const [remaining, setRemaining] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
+  const [form, setForm] = useState<SlotForm[]>([
+    { enabled: true, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "" },
+    { enabled: false, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "" },
+  ]);
+
+  const setView = (v: ViewMode) => { setViewState(v); try { localStorage.setItem("bz_view", v); } catch { /* ignore */ } };
+  const flash = (msg: string, kind: "ok" | "err") => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3500); };
+  const patch = (i: number, p: Partial<SlotForm>) => setForm((f) => f.map((s, j) => (j === i ? { ...s, ...p } : s)));
+
+  const refresh = useCallback(async () => {
+    const s = await api<PublicState>("/state");
+    setState(s); setRemaining(s.remaining_seconds ?? 0);
+  }, [api]);
+
+  useEffect(() => {
+    api<PublicConfig>("/config").then((c) => { setCfg(c); if (c.countries[0]) setForm((f) => f.map((s) => ({ ...s, country: c.countries[0].code }))); });
+    refresh();
+    const poll = setInterval(refresh, 5000);
+    return () => clearInterval(poll);
+  }, [api, refresh]);
+
+  useEffect(() => {
+    if (!state?.active) return;
+    const t = setInterval(() => setRemaining((r) => Math.max(0, r - 1)), 1000);
+    return () => clearInterval(t);
+  }, [state?.active]);
+  useEffect(() => { if (state?.active && remaining === 0) refresh(); }, [remaining, state?.active, refresh]);
+
+  async function start() {
+    setErr(""); setBusy(true);
+    const slots = Object.fromEntries(form.map((s, i) => [String(i + 1), s]));
+    const r = await api<{ ok: boolean; error: string | null; state: PublicState }>("/start", { slots });
+    setBusy(false);
+    if (r.state) { setState(r.state); setRemaining(r.state.remaining_seconds ?? 0); }
+    if (!r.ok) { setErr(r.error || "حصل خطأ"); return; }
+    const errs = Object.entries(r.state.slots).filter(([, s]) => s.error).map(([i, s]) => `الصفحة ${i}: ${s.error}`);
+    if (errs.length) flash(errs.join(" | "), "err");
+  }
+  async function closeSlot(id: string) { const r = await api<{ state: PublicState }>("/close/" + id, {}); setState(r.state); }
+  async function reset() {
+    if (!confirm("هتتقفل كل الصفحات ويتمسح كل حاجة. متأكد؟")) return;
+    const r = await api<{ state: PublicState }>("/reset", {}); setState(r.state); flash("تم عمل Reset كامل", "ok");
+  }
+
+  const open = state ? Object.entries(state.slots).filter(([, s]) => s.status === "open") : [];
+  const mm = String(Math.floor(remaining / 60)).padStart(2, "0"), ss = String(remaining % 60).padStart(2, "0");
+
+  const ViewSwitch = (
+    <div className="seg" role="group" aria-label="طريقة العرض">
+      <button className={view === "wide" ? "on" : ""} onClick={() => setView("wide")}>عرض كبير</button>
+      <button className={view === "phone" ? "on" : ""} onClick={() => setView("phone")}>هاتفين</button>
+    </div>
+  );
+
+  return (
+    <div className="bz" dir="rtl">
+      {header && <div className="hdr"><img src="/header.png" alt="براوزري" /></div>}
+      <div className="wrap">
+        {!state?.active ? (
+          <div>
+            <div className="bar">
+              <div className="muted">افتح صفحة أو صفحتين في متصفح سحابي منفصل — الجلسة <b>{cfg?.duration_minutes ?? 30}</b> دقيقة وتتقفل تلقائي.</div>
+              {ViewSwitch}
+            </div>
+            <div className="grid2">
+              {form.map((s, i) => (
+                <div key={i} className={"panel slot" + (s.enabled ? "" : " off")}>
+                  <h2>الصفحة {i + 1}
+                    <label className="sw"><input type="checkbox" checked={s.enabled} onChange={(e) => patch(i, { enabled: e.target.checked })} /> تفعيل</label>
+                  </h2>
+                  <div className="fields">
+                    <label>الرابط اللي هيفتح</label>
+                    <input className="ltr" value={s.start_url} placeholder={cfg?.default_start_url} onChange={(e) => patch(i, { start_url: e.target.value })} />
+                    <label>البروكسي</label>
+                    <select value={s.proxy_mode} onChange={(e) => patch(i, { proxy_mode: e.target.value as SlotForm["proxy_mode"] })}>
+                      <option value="none">بدون بروكسي</option>
+                      {cfg?.site_proxy_enabled && <option value="site">بروكسي الموقع (اختار الدولة)</option>}
+                      <option value="custom">بروكسي خاص بيا</option>
+                    </select>
+                    {s.proxy_mode === "site" && (<>
+                      <label>الدولة</label>
+                      <select value={s.country} onChange={(e) => patch(i, { country: e.target.value })}>
+                        {cfg?.countries.map((c) => <option key={c.code} value={c.code}>{c.name} ({c.code})</option>)}
+                      </select></>)}
+                    {s.proxy_mode === "custom" && (<>
+                      <label>البروكسي (host:port:user:pass أو user:pass@host:port)</label>
+                      <input className="ltr" value={s.custom_proxy} placeholder="http://user:pass@host:port" onChange={(e) => patch(i, { custom_proxy: e.target.value })} /></>)}
+                    <label>الكوكيز (اختياري — JSON أو نص)</label>
+                    <textarea value={s.cookies} placeholder='[{"name":"...","value":"...","domain":".example.com"}]' onChange={(e) => patch(i, { cookies: e.target.value })} />
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="startrow">
+              <button className="btn primary" disabled={busy || cfg?.tool_enabled === false} onClick={start}>{busy ? "جاري الفتح..." : "ابدأ الجلسة"}</button>
+              {cfg?.tool_enabled === false ? <span className="err">الأداة متوقفة حاليًا</span> : <span className="err">{err}</span>}
+            </div>
+          </div>
+        ) : (
+          <div>
+            <div className="bar panel livebar">
+              <div>الوقت المتبقي: <span className={"timer" + (remaining <= 120 ? " low" : "")}>{mm}:{ss}</span></div>
+              <div className="actions">{ViewSwitch}<button className="btn danger" onClick={reset}>Reset كامل</button></div>
+            </div>
+            <div className={`viewers ${view}${open.length > 1 ? " two" : ""}`}>
+              {open.map(([id, s]) => (
+                <div className="vw" key={s.session_id}>
+                  <div className="top"><span>الصفحة {id} — {s.label}{s.mock ? " (تجريبي)" : ""}</span>
+                    <button className="btn sm danger" onClick={() => closeSlot(id)}>إغلاق</button></div>
+                  <iframe src={s.live_url ?? undefined} title={`browzri-${id}`} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {toast && <div className={"toast " + toast.kind}>{toast.msg}</div>}
+    </div>
+  );
+}
