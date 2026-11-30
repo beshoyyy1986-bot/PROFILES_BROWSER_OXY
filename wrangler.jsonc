@@ -12,10 +12,12 @@
   "durable_objects": {
     "bindings": [
       { "name": "USER_SESSION", "class_name": "UserSession" },
-      { "name": "CONFIG_STORE", "class_name": "ConfigStore" }
+      { "name": "CONFIG_STORE", "class_name": "ConfigStore" },
+      { "name": "USER_STORE", "class_name": "UserStore" }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["UserSession", "ConfigStore"] }
+    { "tag": "v1", "new_sqlite_classes": ["UserSession", "ConfigStore"] },
+    { "tag": "v2", "new_sqlite_classes": ["UserStore"] }
   ]
 }

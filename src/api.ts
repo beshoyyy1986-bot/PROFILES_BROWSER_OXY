@@ -22,3 +22,10 @@ export interface PublicConfig {
   countries: { code: string; name: string }[]; site_proxy_enabled: boolean; tool_enabled: boolean;
   duration_minutes: number; default_start_url: string;
 }
+
+export interface AuthInfo { email: string; expires_at: number | null }
+export type SubStatus = "pending" | "active" | "expired" | "disabled";
+export interface Subscriber {
+  email: string; status: SubStatus; registered: boolean;
+  expires_at: number | null; created_at: number; last_login: number | null;
+}

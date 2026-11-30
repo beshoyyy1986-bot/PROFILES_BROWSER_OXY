@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { makeApi } from "./api";
+import { AdminSubscribers } from "./AdminSubscribers";
 
 type Section = "cloudbrowser" | "site_proxy" | "session";
 interface F { s: Section; k: string; label: string; type?: "text" | "password" | "number" | "bool" }
@@ -104,6 +105,8 @@ export function BrowzriAdmin({ apiBase = "/api", header = true }: { apiBase?: st
         <div className="row between"><h2 style={{ margin: 0 }}>لوحة الأدمن — براوزري</h2>
           <span><a className="btn sm" href="/" target="_blank" rel="noreferrer">صفحة المستخدم</a> <button className="btn sm" onClick={logout}>خروج</button></span></div>
         {data?.default_password_warning && <div className="warn">كلمة المرور الحالية هي الافتراضية (admin123) — غيّرها من تحت.</div>}
+
+        <AdminSubscribers api={api} />
 
         <div className="panel"><h2>المتصفح السحابي (cloudbrowser.ai)</h2>
           <div className="f">{MAIN.map(field)}</div>

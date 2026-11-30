@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { makeApi, type PublicConfig, type PublicState } from "./api";
+import { makeApi, type AuthInfo, type PublicConfig, type PublicState } from "./api";
+import { AuthCard } from "./Auth";
 
 type ViewMode = "wide" | "phone";
 interface SlotForm { enabled: boolean; start_url: string; proxy_mode: "none" | "site" | "custom"; country: string; custom_proxy: string; cookies: string }
@@ -14,6 +15,8 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
   const [remaining, setRemaining] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
+  const [auth, setAuth] = useState<AuthInfo | null | false>(null); // null = لسه بيتحمّل، false = مش داخل
+  const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
   const [form, setForm] = useState<SlotForm[]>([
     { enabled: true, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "" },
@@ -24,17 +27,30 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
   const flash = (msg: string, kind: "ok" | "err") => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3500); };
   const patch = (i: number, p: Partial<SlotForm>) => setForm((f) => f.map((s, j) => (j === i ? { ...s, ...p } : s)));
 
+  /** لو السيرفر رد بإن الجلسة/الاشتراك مش سليم، نرجّع شاشة الدخول (ومعاها السبب لو الاشتراك انتهى أو اتوقف). */
+  const lost = (r: any) => {
+    if (!r?.code) return false;
+    setAuth(false); setState(null); setNotice(r.code === "auth" ? "" : r.error || "");
+    return true;
+  };
+
   const refresh = useCallback(async () => {
     const s = await api<PublicState>("/state");
+    if (lost(s)) return;
     setState(s); setRemaining(s.remaining_seconds ?? 0);
-  }, [api]);
+  }, [api]); // eslint-disable-line
 
   useEffect(() => {
     api<PublicConfig>("/config").then((c) => { setCfg(c); if (c.countries[0]) setForm((f) => f.map((s) => ({ ...s, country: c.countries[0].code }))); });
+    api<any>("/auth/me").then((r) => { if (r.ok) setAuth({ email: r.email, expires_at: r.expires_at }); else lost(r); });
+  }, [api]); // eslint-disable-line
+
+  useEffect(() => {
+    if (!auth) return;
     refresh();
     const poll = setInterval(refresh, 5000);
     return () => clearInterval(poll);
-  }, [api, refresh]);
+  }, [auth, refresh]);
 
   useEffect(() => {
     if (!state?.active) return;
@@ -48,16 +64,19 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
     const slots = Object.fromEntries(form.map((s, i) => [String(i + 1), s]));
     const r = await api<{ ok: boolean; error: string | null; state: PublicState }>("/start", { slots });
     setBusy(false);
+    if (lost(r)) return;
     if (r.state) { setState(r.state); setRemaining(r.state.remaining_seconds ?? 0); }
     if (!r.ok) { setErr(r.error || "حصل خطأ"); return; }
     const errs = Object.entries(r.state.slots).filter(([, s]) => s.error).map(([i, s]) => `الصفحة ${i}: ${s.error}`);
     if (errs.length) flash(errs.join(" | "), "err");
   }
-  async function closeSlot(id: string) { const r = await api<{ state: PublicState }>("/close/" + id, {}); setState(r.state); }
+  async function closeSlot(id: string) { const r = await api<{ state: PublicState }>("/close/" + id, {}); if (!lost(r)) setState(r.state); }
   async function reset() {
     if (!confirm("هتتقفل كل الصفحات ويتمسح كل حاجة. متأكد؟")) return;
-    const r = await api<{ state: PublicState }>("/reset", {}); setState(r.state); flash("تم عمل Reset كامل", "ok");
+    const r = await api<{ state: PublicState }>("/reset", {}); if (lost(r)) return; setState(r.state); flash("تم عمل Reset كامل", "ok");
   }
+
+  async function logout() { await api("/auth/logout", {}); setAuth(false); setState(null); setNotice(""); }
 
   const open = state ? Object.entries(state.slots).filter(([, s]) => s.status === "open") : [];
   const mm = String(Math.floor(remaining / 60)).padStart(2, "0"), ss = String(remaining % 60).padStart(2, "0");
@@ -69,10 +88,24 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
     </div>
   );
 
+  const Hdr = header ? <div className="hdr"><img src="/header.png" alt="براوزري" /></div> : null;
+  if (auth === null) return <div className="bz" dir="rtl">{Hdr}</div>;
+  if (auth === false) return (
+    <div className="bz" dir="rtl">{Hdr}
+      <div className="wrap narrow"><AuthCard api={api} notice={notice} onDone={(a) => { setNotice(""); setAuth(a); }} /></div>
+    </div>);
+  const daysLeft = auth.expires_at === null ? null : Math.max(0, Math.ceil((auth.expires_at - Date.now()) / 86_400_000));
+
   return (
     <div className="bz" dir="rtl">
-      {header && <div className="hdr"><img src="/header.png" alt="براوزري" /></div>}
+      {Hdr}
       <div className="wrap">
+        <div className="userbar">
+          <div className="who"><i className="avatar">{auth.email[0].toUpperCase()}</i>
+            <span className="em">{auth.email}</span>
+            <span className={"pill" + (daysLeft !== null && daysLeft <= 3 ? " low" : "")}>{daysLeft === null ? "اشتراك مفتوح" : daysLeft === 0 ? "ينتهي النهارده" : `باقي ${daysLeft} يوم`}</span></div>
+          <button className="btn sm" onClick={logout}>تسجيل خروج</button>
+        </div>
         {!state?.active ? (
           <div>
             <div className="bar panel intro">

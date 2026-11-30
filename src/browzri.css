@@ -93,3 +93,25 @@
 .bz .chk{display:flex;align-items:center;gap:8px;margin-top:26px;color:var(--text)}
 .bz .warn{background:linear-gradient(180deg,#3d2f0c,#2a2008);border:1px solid #8a6414;color:#ffd488;padding:11px 15px;border-radius:12px;margin:12px 0}
 .bz details summary{cursor:pointer;color:var(--muted);margin-top:14px}.bz details summary:hover{color:var(--accent2)}
+
+/* تسجيل الدخول والاشتراكات */
+.bz .authcard{padding:24px}.bz .authcard .seg{display:flex;margin-bottom:6px}.bz .authcard .seg button{flex:1}
+.bz .btn.block{display:block;width:100%;padding:12px;font-size:1.05rem}
+.bz .userbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px;padding:0 4px}
+.bz .who{display:flex;align-items:center;gap:10px;min-width:0}
+.bz .avatar{font-style:normal;flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font-weight:800;color:#1d1200;
+  background:var(--gloss),linear-gradient(180deg,var(--accent2),var(--accent));box-shadow:0 2px 8px rgba(240,169,32,.3)}
+.bz .em{direction:ltr;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+.bz .pill{font-size:.8rem;font-weight:700;padding:3px 11px;border-radius:99px;color:var(--accent2);background:rgba(240,169,32,.12);border:1px solid rgba(240,169,32,.35);white-space:nowrap}
+.bz .pill.low{color:#ffb3c0;background:rgba(255,84,112,.12);border-color:rgba(255,84,112,.4)}
+.bz .tblwrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+.bz .tbl{width:100%;border-collapse:collapse;font-size:.92rem}
+.bz .tbl th{background:rgba(0,0,0,.3);color:var(--muted);font-weight:700;text-align:right;padding:10px 12px;white-space:nowrap}
+.bz .tbl td{padding:9px 12px;border-top:1px solid var(--line);vertical-align:middle;white-space:nowrap}
+.bz .tbl tr:hover td{background:rgba(255,255,255,.025)}
+.bz .tbl td.ltr{direction:ltr;text-align:left}
+.bz .acts{display:flex;gap:6px}
+.bz .badge{font-size:.78rem;font-weight:700;padding:3px 10px;border-radius:99px;border:1px solid}
+.bz .badge.active{color:#7dffc9;background:rgba(46,204,143,.12);border-color:rgba(46,204,143,.4)}
+.bz .badge.pending{color:var(--accent2);background:rgba(240,169,32,.12);border-color:rgba(240,169,32,.35)}
+.bz .badge.expired,.bz .badge.disabled{color:#ffb3c0;background:rgba(255,84,112,.12);border-color:rgba(255,84,112,.4)}
