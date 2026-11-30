@@ -60,7 +60,7 @@ async function handle(req: Request, env: Env, uid: string): Promise<Response> {
 
   if (path === "/mock") {
     return new Response(
-      `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0b1230;color:#eef2ff;font-family:system-ui,sans-serif;text-align:center"><div><div style="font-size:42px">🖥️</div><h3>وضع تجريبي (Mock)</h3><p style="color:#93a0cf">ده عرض وهمي لحد ما تضيف مفتاح الـ API من لوحة الأدمن.</p><p dir="ltr" style="color:#ffb347;word-break:break-all;padding:0 20px">${esc(url.searchParams.get("u") || "")}</p></div></body></html>`,
+      `<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#0c0e13;color:#eef0f6;font-family:system-ui,sans-serif;text-align:center"><div><div style="font-size:42px">🖥️</div><h3>وضع تجريبي (Mock)</h3><p style="color:#9aa3b8">ده عرض وهمي لحد ما تضيف مفتاح الـ API من لوحة الأدمن.</p><p dir="ltr" style="color:#ffd36b;word-break:break-all;padding:0 20px">${esc(url.searchParams.get("u") || "")}</p></div></body></html>`,
       { headers: { "Content-Type": "text/html; charset=utf-8" } });
   }
 

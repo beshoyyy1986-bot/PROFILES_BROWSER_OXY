@@ -75,14 +75,14 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
       <div className="wrap">
         {!state?.active ? (
           <div>
-            <div className="bar">
+            <div className="bar panel intro">
               <div className="muted">افتح صفحة أو صفحتين في متصفح سحابي منفصل — الجلسة <b>{cfg?.duration_minutes ?? 30}</b> دقيقة وتتقفل تلقائي.</div>
               {ViewSwitch}
             </div>
             <div className="grid2">
               {form.map((s, i) => (
                 <div key={i} className={"panel slot" + (s.enabled ? "" : " off")}>
-                  <h2>الصفحة {i + 1}
+                  <h2><span className="ttl"><i className="num">{i + 1}</i>الصفحة {i + 1}</span>
                     <label className="sw"><input type="checkbox" checked={s.enabled} onChange={(e) => patch(i, { enabled: e.target.checked })} /> تفعيل</label>
                   </h2>
                   <div className="fields">
