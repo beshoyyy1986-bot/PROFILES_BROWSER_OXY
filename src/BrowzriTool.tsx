@@ -3,7 +3,7 @@ import { makeApi, type AuthInfo, type PublicConfig, type PublicState } from "./a
 import { AuthCard } from "./Auth";
 
 type ViewMode = "wide" | "phone";
-interface SlotForm { enabled: boolean; start_url: string; proxy_mode: "none" | "site" | "custom"; country: string; custom_proxy: string; cookies: string }
+interface SlotForm { enabled: boolean; start_url: string; proxy_mode: "none" | "site" | "custom"; country: string; custom_proxy: string; cookies: string; device: "desktop" | "mobile" }
 
 const readView = (): ViewMode => { try { return localStorage.getItem("bz_view") === "phone" ? "phone" : "wide"; } catch { return "wide"; } };
 
@@ -19,8 +19,8 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
   const [notice, setNotice] = useState("");
   const [toast, setToast] = useState<{ msg: string; kind: "ok" | "err" } | null>(null);
   const [form, setForm] = useState<SlotForm[]>([
-    { enabled: true, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "" },
-    { enabled: false, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "" },
+    { enabled: true, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "", device: "mobile" },
+    { enabled: false, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "", device: "mobile" },
   ]);
 
   const setView = (v: ViewMode) => { setViewState(v); try { localStorage.setItem("bz_view", v); } catch { /* ignore */ } };
@@ -71,6 +71,14 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
     if (errs.length) flash(errs.join(" | "), "err");
   }
   async function closeSlot(id: string) { const r = await api<{ state: PublicState }>("/close/" + id, {}); if (!lost(r)) setState(r.state); }
+  /** بعد فتح عارض noVNC: نظبّط نافذة المتصفح البعيد على مقاس الشاشة (وبنعيد المحاولة بعد ثانية ونص). */
+  function fit(id: string) {
+    api("/fit/" + id, {}).catch(() => {});
+    setTimeout(() => { api("/fit/" + id, {}).catch(() => {}); }, 1500);
+  }
+  /** تفاصيل الـ IP مجرد معلومة؛ أي حاجة تانية تنبيه حقيقي. */
+  const infoOnly = (w: string) =>
+    w.split(" · ").every((p) => /^IP:/.test(p) || /^[A-Z]{2}$/.test(p));
   async function reset() {
     if (!confirm("هتتقفل كل الصفحات ويتمسح كل حاجة. متأكد؟")) return;
     const r = await api<{ state: PublicState }>("/reset", {}); if (lost(r)) return; setState(r.state); flash("تم عمل Reset كامل", "ok");
@@ -121,6 +129,11 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
                   <div className="fields">
                     <label>الرابط اللي هيفتح</label>
                     <input className="ltr" value={s.start_url} placeholder={cfg?.default_start_url} onChange={(e) => patch(i, { start_url: e.target.value })} />
+                    <label>جهاز المتصفح</label>
+                    <select value={s.device} onChange={(e) => patch(i, { device: e.target.value as SlotForm["device"] })}>
+                      <option value="mobile">موبايل (بصمة جهاز حقيقي)</option>
+                      <option value="desktop">كمبيوتر</option>
+                    </select>
                     <label>البروكسي</label>
                     <select value={s.proxy_mode} onChange={(e) => patch(i, { proxy_mode: e.target.value as SlotForm["proxy_mode"] })}>
                       <option value="none">بدون بروكسي</option>
@@ -155,9 +168,9 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
             <div className={`viewers ${view}${open.length > 1 ? " two" : ""}`}>
               {open.map(([id, s]) => (
                 <div className="vw" key={s.session_id}>
-                  <div className="top"><span>الصفحة {id} — {s.label}{s.mock ? " (تجريبي)" : ""}</span>
+                  <div className="top"><span>الصفحة {id} — {s.label}{s.mock ? " (تجريبي)" : ""}{s.warning ? <i className="warnbadge" title={s.warning}>{infoOnly(s.warning) ? " ℹ" : " ⚠"}</i> : null}</span>
                     <button className="btn sm danger" onClick={() => closeSlot(id)}>إغلاق</button></div>
-                  <iframe src={s.live_url ?? undefined} title={`browzri-${id}`} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" />
+                  <iframe src={s.live_url ?? undefined} title={`browzri-${id}`} onLoad={() => fit(id)} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" />
                 </div>
               ))}
             </div>

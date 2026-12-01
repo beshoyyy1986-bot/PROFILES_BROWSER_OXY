@@ -80,6 +80,7 @@
 .bz .vw{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;display:flex;flex-direction:column;box-shadow:var(--shadow)}
 .bz .vw .top{display:flex;justify-content:space-between;align-items:center;padding:9px 13px;gap:8px;border-bottom:1px solid var(--line);font-size:.88rem;background:rgba(0,0,0,.25)}
 .bz .vw .top span{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bz .vw .top .warnbadge{font-style:normal;color:var(--accent);cursor:help}
 .bz .vw iframe{border:0;width:100%;background:#fff;flex:1}
 .bz .viewers.wide iframe{height:72vh;min-height:420px}
 .bz .viewers.phone .vw{width:392px;max-width:100%;border-radius:36px;border:8px solid #2a2f3c;background:#000;box-shadow:0 0 0 1px #000,0 16px 40px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.12)}

@@ -1,6 +1,13 @@
 import type { Config } from "./config";
 
-export class CloudBrowserError extends Error {}
+export class CloudBrowserError extends Error {
+  status?: number;
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "CloudBrowserError";
+    this.status = status;
+  }
+}
 
 const getIn = (d: any, path: string) =>
   path.split(".").reduce((cur, p) => (cur && typeof cur === "object" && p in cur ? cur[p] : undefined), d);
@@ -19,6 +26,7 @@ function headers(cfg: Config) {
 export interface CreateOpts {
   start_url?: string; proxy_url?: string | null; country?: string | null;
   cookies?: unknown; timeout_minutes: number;
+  device?: "desktop" | "mobile"; label?: string;
 }
 
 /**
@@ -60,7 +68,7 @@ async function api(cfg: Config, action: string, body: unknown): Promise<any> {
   const status = Number(data?.status ?? resp.status);
   if (resp.status >= 400 || (data && data.status !== undefined && status !== 200) || data?.success === false) {
     const msg = OPEN_ERRORS[status] ?? `رفض المتصفح السحابي الطلب (${status}): ${text.slice(0, 300)}`;
-    throw new CloudBrowserError(msg);
+    throw new CloudBrowserError(msg, Number.isFinite(status) ? status : resp.status);
   }
   if (!data) throw new CloudBrowserError("رد المتصفح السحابي مش JSON صالح");
   return data;
@@ -98,47 +106,120 @@ export function toCdpCookies(raw: unknown, startUrl: string): CdpCookie[] {
   return out;
 }
 
-/** يتصل بالمتصفح عبر CDP (WebSocket) ويحط الكوكيز ويفتح الرابط. أي فشل هنا مش بيقفل الجلسة. */
-async function drive(address: string, startUrl: string, cookies: CdpCookie[]): Promise<string | null> {
-  const wsUrl = wsAddress(address).replace(/^ws/i, "http");
-  let ws: WebSocket | null = null;
-  try {
-    const r = await fetch(wsUrl, { headers: { Upgrade: "websocket" }, signal: AbortSignal.timeout(10_000) });
-    ws = r.webSocket;
-    if (!ws) return "تعذر فتح قناة التحكم في المتصفح";
-    ws.accept();
-    let id = 0;
-    const pending = new Map<number, (m: any) => void>();
-    ws.addEventListener("message", (ev) => {
-      try { const m = JSON.parse(String(ev.data)); const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m); } } catch { /* تجاهل */ }
-    });
-    const send = (method: string, params: object = {}, sessionId?: string) =>
-      new Promise<any>((resolve, reject) => {
-        const n = ++id;
-        const t = setTimeout(() => { pending.delete(n); reject(new Error(`${method} timeout`)); }, 8000);
-        pending.set(n, (m) => { clearTimeout(t); m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result); });
-        ws!.send(JSON.stringify(sessionId ? { id: n, method, params, sessionId } : { id: n, method, params }));
-      });
+type Send = (method: string, params?: object, sessionId?: string) => Promise<any>;
 
-    let warn: string | null = null;
-    if (cookies.length) {
-      try { await send("Storage.setCookies", { cookies }); }
-      catch (e) { warn = `الكوكيز ما اتضافتش (${e instanceof Error ? e.message : e})`; }
-    }
-    const { targetInfos } = await send("Target.getTargets");
-    const page = (targetInfos as any[]).find((t) => t.type === "page");
-    if (page) {
+/** يفتح قناة CDP على مستوى المتصفح ويقفلها بعد ما الدالة تخلص. */
+async function withCdp<T>(address: string, fn: (send: Send) => Promise<T>): Promise<T> {
+  const r = await fetch(wsAddress(address).replace(/^ws/i, "http"), { headers: { Upgrade: "websocket" }, signal: AbortSignal.timeout(10_000) });
+  const ws = r.webSocket;
+  if (!ws) throw new Error("تعذر فتح قناة التحكم في المتصفح");
+  ws.accept();
+  let id = 0;
+  const pending = new Map<number, (m: any) => void>();
+  ws.addEventListener("message", (ev) => {
+    try { const m = JSON.parse(String(ev.data)); const f = pending.get(m.id); if (f) { pending.delete(m.id); f(m); } } catch { /* تجاهل */ }
+  });
+  const send: Send = (method, params = {}, sessionId) =>
+    new Promise<any>((resolve, reject) => {
+      const n = ++id;
+      const t = setTimeout(() => { pending.delete(n); reject(new Error(`${method} timeout`)); }, 10_000);
+      pending.set(n, (m) => { clearTimeout(t); m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result); });
+      ws.send(JSON.stringify(sessionId ? { id: n, method, params, sessionId } : { id: n, method, params }));
+    });
+  try { return await fn(send); } finally { try { ws.close(); } catch { /* تجاهل */ } }
+}
+
+async function setWindow(send: Send, targetId: string, mobile: boolean) {
+  const { windowId } = await send("Browser.getWindowForTarget", { targetId });
+  // «normal» الأول عشان الحالة تتجدد حتى لو كانت نفس الحالة (بعد ما شاشة الـ VNC تغيّر حجمها)
+  await send("Browser.setWindowBounds", { windowId, bounds: { windowState: "normal" } }).catch(() => {});
+  await send("Browser.setWindowBounds", { windowId, bounds: { windowState: mobile ? "fullscreen" : "maximized" } });
+}
+
+/** يعيد ضبط نافذة المتصفح على حجم شاشة الـ VNC الحالية (بتتنادى بعد ما العارض يفتح ويغيّر حجم الشاشة). */
+export async function fitWindow(cfg: Config, address: string, mobile: boolean): Promise<boolean> {
+  if (isMock(cfg) || address.startsWith("mock-")) return true;
+  try {
+    await withCdp(address, async (send) => {
+      const { targetInfos } = await send("Target.getTargets");
+      const page = (targetInfos as any[]).find((t) => t.type === "page");
+      if (page) await setWindow(send, page.targetId, mobile);
+    });
+    return true;
+  } catch { return false; }
+}
+
+// ───── هوية الموبايل: لغات الدول + كتالوج أجهزة (User-Agent) ─────
+const COUNTRY: Record<string, { lang: string }> = {
+  EG: { lang: "ar-EG,ar" }, SA: { lang: "ar-SA,ar" }, AE: { lang: "ar-AE,ar" }, KW: { lang: "ar-KW,ar" },
+  QA: { lang: "ar-QA,ar" }, BH: { lang: "ar-BH,ar" }, OM: { lang: "ar-OM,ar" }, JO: { lang: "ar-JO,ar" },
+  IQ: { lang: "ar-IQ,ar" }, MA: { lang: "ar-MA,ar" }, DZ: { lang: "ar-DZ,ar" }, TN: { lang: "ar-TN,ar" },
+  TR: { lang: "tr-TR,tr" }, GB: { lang: "en-GB,en" }, DE: { lang: "de-DE,de" }, FR: { lang: "fr-FR,fr" },
+  US: { lang: "en-US,en" }, CA: { lang: "en-CA,en" },
+};
+
+export interface MobileDevice { name: string; ua: string }
+
+const DEVICES: MobileDevice[] = [
+  { name: "iPhone 15 Pro", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1" },
+  { name: "iPhone 14", ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1" },
+  { name: "Pixel 8", ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36" },
+  { name: "Galaxy S23", ua: "Mozilla/5.0 (Linux; Android 13; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36" },
+  { name: "Xiaomi 13", ua: "Mozilla/5.0 (Linux; Android 13; 2211133G) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36" },
+];
+
+/** اختيار جهاز ثابت لنفس الـ seed/الدولة (نفس البصمة في كل مرة). */
+export function pickDevice(seed: string, cc: string): MobileDevice {
+  let h = 2166136261;
+  for (const ch of `${seed}|${cc}`) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); }
+  return DEVICES[Math.abs(h) % DEVICES.length];
+}
+
+export function mobileUA(dev: MobileDevice): string { return dev.ua; }
+
+/** يحط الكوكيز، يظبّط النافذة، يتأكد من البروكسي والـ UA، ويفتح الرابط. أي فشل هنا مش بيقفل الجلسة. */
+async function drive(address: string, o: { startUrl: string; cookies: CdpCookie[]; mobile: boolean; proxy: boolean; country?: string | null }): Promise<string[]> {
+  const warns: string[] = [];
+  try {
+    await withCdp(address, async (send) => {
+      if (o.cookies.length) {
+        try { await send("Storage.setCookies", { cookies: o.cookies }); }
+        catch (e) { warns.push(`الكوكيز ما اتضافتش (${e instanceof Error ? e.message : e})`); }
+      }
+      const { targetInfos } = await send("Target.getTargets");
+      let page = (targetInfos as any[]).find((t) => t.type === "page");
+      if (!page) {
+        const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+        page = { targetId };
+      }
+      try { await setWindow(send, page.targetId, o.mobile); } catch (e) { warns.push(`ضبط حجم النافذة فشل (${e instanceof Error ? e.message : e})`); }
       const { sessionId } = await send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
-      await send("Page.navigate", { url: startUrl }, sessionId);
-    } else {
-      await send("Target.createTarget", { url: startUrl });
-    }
-    return warn;
+
+      if (o.mobile) {
+        try {
+          const v = await send("Browser.getVersion");
+          if (!/Mobile|Android/i.test(String(v.userAgent))) warns.push("المتصفح تجاهل هوية الموبايل (User-Agent) — الموقع ممكن يظهر بشكل الكمبيوتر");
+        } catch { /* تجاهل */ }
+      }
+      if (o.proxy) {
+        // فحص الـ IP الخارج من البروكسي (من صفحة فاضية عشان CSP بتاع المواقع ما يمنعش الطلب)
+        try {
+          const r = await send("Runtime.evaluate", {
+            expression: `(async()=>{const c=new AbortController();setTimeout(()=>c.abort(),7000);const r=await fetch('https://ipinfo.io/json',{signal:c.signal});const j=await r.json();return (j.ip||'')+'|'+(j.country||'')})()`,
+            awaitPromise: true, returnByValue: true,
+          }, sessionId);
+          const [ip, cc] = String(r?.result?.value ?? "").split("|");
+          if (!ip) warns.push("البروكسي: مفيش رد من خدمة فحص الـ IP — غالبًا البروكسي مش شغال (بيانات الدخول أو الـ host/port)");
+          else if (o.country && cc && cc.toUpperCase() !== o.country.toUpperCase()) warns.push(`البروكسي شغال بس الـ IP من ${cc} مش ${o.country} (${ip})`);
+          else warns.push(`IP: ${ip}${cc ? " · " + cc : ""}`);
+        } catch (e) { warns.push(`البروكسي: فشل فحص الـ IP (${e instanceof Error ? e.message : e})`); }
+      }
+      await send("Page.navigate", { url: o.startUrl }, sessionId);
+    });
   } catch (e) {
-    return `الجلسة اتفتحت بس فتح الرابط فشل (${e instanceof Error ? e.message : e})`;
-  } finally {
-    try { ws?.close(); } catch { /* تجاهل */ }
+    warns.push(`الجلسة اتفتحت بس التحكم فيها فشل (${e instanceof Error ? e.message : e})`);
   }
+  return warns;
 }
 
 export async function createSession(cfg: Config, o: CreateOpts) {
@@ -149,10 +230,13 @@ export async function createSession(cfg: Config, o: CreateOpts) {
       mock: true, warning: null as string | null,
     };
   }
+  const mobile = o.device !== "desktop";
+  const cc = (o.country || "").toUpperCase();
+  const info = COUNTRY[cc];
   const body: Record<string, unknown> = {
     Headless: false, Stealth: true, Browser: 0,
     KeepOpen: Math.max(60, Math.round(o.timeout_minutes * 60) + 60), // ثواني؛ الـ Durable Object بيقفل عند انتهاء المدة
-    Label: `browzri-${Date.now().toString(36)}`,
+    Label: o.label || `browzri-${crypto.randomUUID().slice(0, 8)}`,
   };
   if (o.proxy_url) {
     const u = new URL(o.proxy_url);
@@ -161,8 +245,22 @@ export async function createSession(cfg: Config, o: CreateOpts) {
       Username: decodeURIComponent(u.username), Password: decodeURIComponent(u.password),
     };
   }
+  const withArgs: Record<string, unknown> = { ...body };
+  if (mobile) {
+    const dev = pickDevice(String(body.Label), cc || "EG");
+    withArgs.Args = ["--user-agent=" + mobileUA(dev), "--touch-events=enabled", `--lang=${(info?.lang || "ar-EG,ar").split(",")[0]}`];
+  }
 
-  const opened = await api(cfg, "Open", body);
+  const warns: string[] = [];
+  let opened: any;
+  try { opened = await api(cfg, "Open", withArgs); }
+  catch (e) {
+    // الـ Args اختيارية: لو الفتح فشل بسببها (مش بسبب المفتاح/الاشتراك/الحد) نعيد من غيرها
+    if (withArgs.Args && e instanceof CloudBrowserError && !(e.status && [401, 402, 403, 404].includes(e.status))) {
+      opened = await api(cfg, "Open", body);
+      warns.push("الجهاز المحمول اتفتح من غير User-Agent خاص (الإعدادات الإضافية اترفضت)");
+    } else throw e;
+  }
   const address: string | undefined = opened.address;
   if (!address) throw new CloudBrowserError("رد Open ما فيهوش address");
 
@@ -175,8 +273,8 @@ export async function createSession(cfg: Config, o: CreateOpts) {
     const live_url = `https://browser.cloudbrowser.ai/${m[1]}/${rd.password}`;
 
     const startUrl = o.start_url || "about:blank";
-    const warning = await drive(address, startUrl, toCdpCookies(o.cookies, startUrl));
-    return { session_id: address, live_url, mock: false, warning };
+    warns.push(...(await drive(address, { startUrl, cookies: toCdpCookies(o.cookies, startUrl), mobile, proxy: !!o.proxy_url, country: cc || null })));
+    return { session_id: address, live_url, mock: false, warning: warns.length ? warns.join(" · ") : null };
   } catch (e) {
     await closeSession(cfg, address);
     throw e;
@@ -188,11 +286,12 @@ export async function closeSession(cfg: Config, id: string): Promise<boolean> {
   try { await api(cfg, "Close", { address: id }); return true; } catch { return false; }
 }
 
-/** رابط بروكسي الموقع — نفس قالب الأداة الـ desktop ({user}-cc-{cc}). */
-export function buildSiteProxyUrl(cfg: Config, cc: string): string | null {
+/** رابط بروكسي الموقع — نفس قالب الأداة الـ desktop (mo.py): {user}-cc-{cc} + جلسة ثابتة sessid/sesstime. */
+export function buildSiteProxyUrl(cfg: Config, cc: string, sid: string): string | null {
   const sp = cfg.site_proxy;
   if (!sp.enabled || !cc || !sp.host) return null;
-  const user = sp.template.replaceAll("{user}", sp.user).replaceAll("{cc}", cc.toUpperCase());
+  let user = sp.template.replaceAll("{user}", sp.user).replaceAll("{cc}", cc.toUpperCase()).replaceAll("{sid}", sid);
+  if (sp.sticky && !user.includes("sessid")) user += `-sessid-${sid}-sesstime-${Math.max(1, Math.trunc(sp.sesstime || 30))}`;
   return `${sp.scheme || "http"}://${encodeURIComponent(user)}:${encodeURIComponent(sp.password)}@${sp.host}:${sp.port}`;
 }
 

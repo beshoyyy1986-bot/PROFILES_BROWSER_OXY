@@ -1,14 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
-import { buildSiteProxyUrl, closeSession, createSession, CloudBrowserError, normalizeCustomProxy } from "./cloudbrowser";
+import { buildSiteProxyUrl, closeSession, createSession, CloudBrowserError, fitWindow, normalizeCustomProxy } from "./cloudbrowser";
 import { getConfig } from "./config";
 import type { Env } from "./env";
 
 export const SLOT_IDS = ["1", "2"] as const;
 type SlotId = (typeof SLOT_IDS)[number];
+export type SlotDevice = "desktop" | "mobile";
 
 export interface Slot {
   status: "empty" | "open" | "closed" | "error";
   session_id: string | null; live_url: string | null; mock: boolean; error: string | null; label: string | null;
+  device: SlotDevice; warning: string | null;
 }
 interface State {
   active: boolean; started_at: number | null; expires_at: number | null; duration_minutes: number;
@@ -16,11 +18,12 @@ interface State {
 }
 export interface SlotInput {
   enabled?: boolean; proxy_mode?: string; country?: string; custom_proxy?: string; cookies?: string; start_url?: string;
+  device?: string;
 }
 export type PublicState = Omit<State, "started_at" | "expires_at"> & { remaining_seconds: number | null };
 
 const emptySlot = (status: Slot["status"] = "empty", error: string | null = null): Slot => ({
-  status, session_id: null, live_url: null, mock: false, error, label: null,
+  status, session_id: null, live_url: null, mock: false, error, label: null, device: "mobile", warning: null,
 });
 const newState = (): State => ({
   active: false, started_at: null, expires_at: null, duration_minutes: 30,
@@ -91,6 +94,7 @@ export class UserSession extends DurableObject<Env> {
         if (!sc?.enabled) return emptySlot();
         const mode = sc.proxy_mode || "none";
         const country = (sc.country || "").toUpperCase().trim();
+        const device: SlotDevice = sc.device === "desktop" ? "desktop" : "mobile";
         let startUrl = (sc.start_url || "").trim() || defaultUrl;
         if (!/^[a-z][\w+.-]*:\/\//i.test(startUrl)) startUrl = "https://" + startUrl;
         if (!/^https?:\/\//i.test(startUrl)) return emptySlot("error", "الرابط لازم يبدأ بـ http أو https");
@@ -98,7 +102,8 @@ export class UserSession extends DurableObject<Env> {
         let proxyUrl: string | null = null;
         const label: string[] = [];
         if (mode === "site") {
-          proxyUrl = buildSiteProxyUrl(cfg, country);
+          const sid = crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+          proxyUrl = buildSiteProxyUrl(cfg, country, sid);
           if (!proxyUrl) return emptySlot("error", "بروكسي الموقع مش متفعّل أو الدولة ناقصة");
           label.push("بروكسي الموقع — " + (cfg.countries.find((c) => c.code === country)?.name ?? country));
         } else if (mode === "custom") {
@@ -107,6 +112,7 @@ export class UserSession extends DurableObject<Env> {
           if (!proxyUrl) return emptySlot("error", "صيغة البروكسي غير صحيحة (host:port:user:pass أو user:pass@host:port)");
           label.push("بروكسي خاص");
         } else label.push("بدون بروكسي");
+        label.push(device === "mobile" ? "موبايل" : "كمبيوتر");
 
         const cookies = parseCookies(sc.cookies);
         if (cookies) label.push("كوكيز مضافة");
@@ -114,9 +120,10 @@ export class UserSession extends DurableObject<Env> {
         try {
           const r = await createSession(cfg, {
             start_url: startUrl, proxy_url: proxyUrl, country: mode === "site" ? country : null,
-            cookies, timeout_minutes: duration,
+            cookies, timeout_minutes: duration, device,
+            label: `browzri-${id}-${crypto.randomUUID().slice(0, 8)}`,
           });
-          return { status: "open", session_id: r.session_id, live_url: r.live_url, mock: r.mock, error: null, label: label.join(" + ") };
+          return { status: "open", session_id: r.session_id, live_url: r.live_url, mock: r.mock, error: null, label: label.join(" + "), device, warning: r.warning };
         } catch (e) {
           return emptySlot("error", e instanceof CloudBrowserError ? e.message : String(e));
         }
@@ -147,6 +154,16 @@ export class UserSession extends DurableObject<Env> {
       await this.save(s);
     }
     return { ok: true, error: null, state: this.pub(s) };
+  }
+
+  /** بعد ما عارض noVNC يفتح ويظبط حجم الشاشة: نكبّر/نصغّر نافذة المتصفح البعيد على نفس المقاس. */
+  async fitSlot(id: string): Promise<{ ok: boolean }> {
+    if (!(SLOT_IDS as readonly string[]).includes(id)) return { ok: false };
+    const s = await this.load();
+    const sl = s.slots[id as SlotId];
+    if (!sl || sl.status !== "open" || !sl.session_id) return { ok: false };
+    const cfg = await getConfig(this.env);
+    return { ok: await fitWindow(cfg, sl.session_id, sl.device !== "desktop") };
   }
 
   async reset(): Promise<PublicState> {

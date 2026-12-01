@@ -14,6 +14,7 @@ export function makeApi(base: string): Api {
 export interface Slot {
   status: "empty" | "open" | "closed" | "error";
   session_id: string | null; live_url: string | null; mock: boolean; error: string | null; label: string | null;
+  device: "desktop" | "mobile"; warning: string | null;
 }
 export interface PublicState {
   active: boolean; duration_minutes: number; remaining_seconds: number | null; slots: Record<string, Slot>;

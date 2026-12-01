@@ -15,6 +15,7 @@ export interface Config {
   };
   site_proxy: {
     enabled: boolean; host: string; port: number; scheme: string; user: string; password: string; template: string;
+    sticky: boolean; sesstime: number;
   };
   session: { duration_minutes: number; default_start_url: string };
   countries: Country[];
@@ -38,7 +39,7 @@ const DEFAULTS: Omit<Config, "admin_password_hash" | "secret"> = {
   },
   site_proxy: {
     enabled: true, host: "pr.example-provider.io", port: 7777, scheme: "http",
-    user: "customer-example", password: "", template: "{user}-cc-{cc}",
+    user: "customer-example", password: "", template: "{user}-cc-{cc}", sticky: true, sesstime: 30,
   },
   session: { duration_minutes: 30, default_start_url: "https://www.google.com" },
   countries: DEFAULT_COUNTRIES,

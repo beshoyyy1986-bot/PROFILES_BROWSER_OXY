@@ -140,7 +140,8 @@ async function handle(req: Request, env: Env): Promise<Response> {
 
   // ───── الأداة (للمشتركين بس) ─────
   const closeM = path.match(/^\/api\/close\/(\w+)$/);
-  if ((path === "/api/state" && method === "GET") || (method === "POST" && (path === "/api/start" || path === "/api/reset" || closeM))) {
+  const fitM = path.match(/^\/api\/fit\/(\w+)$/);
+  if ((path === "/api/state" && method === "GET") || (method === "POST" && (path === "/api/start" || path === "/api/reset" || closeM || fitM))) {
     const a = await authUser(req, env, cfg);
     if (!a.ok) {
       if (a.email && a.code !== "auth") await sessionOf(a.email).reset().catch(() => {}); // الاشتراك انتهى/اتوقف: اقفل الصفحات المفتوحة
@@ -150,6 +151,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     if (path === "/api/state") return json(await s.getState());
     if (path === "/api/start") return json(await s.start((await body()).slots || {}));
     if (path === "/api/reset") return json({ ok: true, state: await s.reset() });
+    if (fitM) return json(await s.fitSlot(fitM[1]));
     return json(await s.closeSlot(closeM![1]));
   }
 
@@ -237,7 +239,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
     }
     if (path === "/api/admin/test" && method === "POST") {
       try {
-        const r = await createSession(cfg, { start_url: "https://example.com", timeout_minutes: 1 });
+        const r = await createSession(cfg, { start_url: "https://example.com", timeout_minutes: 1, device: "desktop" });
         await closeSession(cfg, r.session_id);
         return json({ ok: true, mock: r.mock, live_url: r.live_url, session_id: r.session_id });
       } catch (e) {

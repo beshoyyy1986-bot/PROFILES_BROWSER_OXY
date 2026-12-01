@@ -25,7 +25,9 @@ const PROXY: F[] = [
   { s: "site_proxy", k: "enabled", label: "متاح للمستخدمين", type: "bool" }, { s: "site_proxy", k: "host", label: "Host" },
   { s: "site_proxy", k: "port", label: "Port", type: "number" }, { s: "site_proxy", k: "scheme", label: "Scheme" },
   { s: "site_proxy", k: "user", label: "User" }, { s: "site_proxy", k: "password", label: "Password", type: "password" },
-  { s: "site_proxy", k: "template", label: "قالب اليوزر ({user} و {cc})" },
+  { s: "site_proxy", k: "template", label: "قالب اليوزر ({user} و {cc} و {sid})" },
+  { s: "site_proxy", k: "sticky", label: "جلسة IP ثابتة (Sticky)", type: "bool" },
+  { s: "site_proxy", k: "sesstime", label: "مدة الجلسة الثابتة (دقيقة)", type: "number" },
 ];
 const SESSION: F[] = [
   { s: "session", k: "duration_minutes", label: "مدة الجلسة (دقائق)", type: "number" },
