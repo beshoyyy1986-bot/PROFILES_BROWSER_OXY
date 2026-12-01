@@ -253,6 +253,8 @@ async function applyMobile(send: Send, sessionId: string, e: EmuOpts): Promise<s
 // قنوات ثابتة (واحدة لكل متصفح) بتفضل مفتوحة عشان الـ Emulation يفضل شغال على كل التابات الجديدة كمان.
 const keepers = new Map<string, Cdp>();
 
+export const keeperSend = (address: string): Send | null => { const k = keepers.get(address); return k?.alive ? k.send : null; };
+
 export function stopKeeper(address: string) {
   const k = keepers.get(address);
   if (k) { k.close(); keepers.delete(address); }
@@ -281,7 +283,7 @@ export async function ensureKeeper(address: string, emu: EmuOpts): Promise<strin
       const { sessionId } = await cdp.send("Target.attachToTarget", { targetId: t.targetId, flatten: true });
       warns.push(...(await applyMobile(cdp.send, sessionId, emu)));
     }
-    await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
+    await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   } catch (e) {
     keepers.delete(address); cdp.close();
     throw e;
@@ -289,58 +291,63 @@ export async function ensureKeeper(address: string, emu: EmuOpts): Promise<strin
   return warns;
 }
 
-/** فحص الـ IP من تاب مؤقت about:blank (صفحة الموقع نفسها ممكن CSP بتاعها يمنع الطلب، وده كان بيتفسّر غلط إن البروكسي واقع). */
-async function checkIp(send: Send): Promise<string> {
-  const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-  try {
-    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
-    const expression = `(async()=>{for(const u of ['https://ipinfo.io/json','https://api.ipify.org?format=json']){try{const c=new AbortController();setTimeout(()=>c.abort(),5000);const r=await fetch(u,{signal:c.signal});const j=await r.json();if(j.ip)return j.ip+'|'+(j.country||'')}catch(e){}}return ''})()`;
-    const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId, 14_000);
-    return String(r?.result?.value ?? "");
-  } finally { await send("Target.closeTarget", { targetId }).catch(() => {}); }
+/** فحص الـ IP من الصفحة الفاضية (about:blank) قبل التنقل — صفحة الموقع نفسها ممكن CSP بتاعها يمنع الطلب. */
+async function checkIp(send: Send, sessionId: string): Promise<string> {
+  const expression = `(async()=>{for(const u of ['https://ipinfo.io/json','https://api.ipify.org?format=json']){try{const c=new AbortController();setTimeout(()=>c.abort(),5000);const r=await fetch(u,{signal:c.signal});const j=await r.json();if(j.ip)return j.ip+'|'+(j.country||'')}catch(e){}}return ''})()`;
+  const r = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId, 14_000);
+  return String(r?.result?.value ?? "");
 }
 
-/** يحط الكوكيز، يظبّط النافذة، يتأكد من البروكسي والـ UA، ويفتح الرابط. أي فشل هنا مش بيقفل الجلسة. */
-async function drive(address: string, o: { startUrl: string; cookies: CdpCookie[]; mobile: boolean; proxy: boolean; country?: string | null }): Promise<string[]> {
-  const warns: string[] = [];
-  try {
-    await withCdp(address, async (send) => {
-      if (o.cookies.length) {
-        try { await send("Storage.setCookies", { cookies: o.cookies }); }
-        catch (e) { warns.push(`الكوكيز ما اتضافتش (${e instanceof Error ? e.message : e})`); }
-      }
-      const { targetInfos } = await send("Target.getTargets");
-      let page = (targetInfos as any[]).find((t) => t.type === "page");
-      if (!page) {
-        const { targetId } = await send("Target.createTarget", { url: "about:blank" });
-        page = { targetId };
-      }
-      try { await setWindow(send, page.targetId, o.mobile); } catch (e) { warns.push(`ضبط حجم النافذة فشل (${e instanceof Error ? e.message : e})`); }
-      const { sessionId } = await send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** يشغّل دالة على الصفحة الرئيسية؛ لو الـ session اتقفلت (الصفحة اتبدلت) يجيب الصفحة من جديد ويعيد المحاولة. */
+async function onPage<T>(send: Send, fn: (sessionId: string, targetId: string) => Promise<T>): Promise<T> {
+  let last: unknown = new Error("مفيش صفحة مفتوحة");
+  for (let i = 0; i < 4; i++) {
+    try {
+      const { targetInfos } = await send("Target.getTargets");
+      const page = (targetInfos as any[]).find((t) => t.type === "page" && !/^devtools:/.test(String(t.url)));
+      if (!page) throw new Error("مفيش صفحة مفتوحة");
+      const { sessionId } = await send("Target.attachToTarget", { targetId: page.targetId, flatten: true });
+      return await fn(sessionId, page.targetId);
+    } catch (e) { last = e; await sleep(700 * (i + 1)); }
+  }
+  throw last;
+}
+
+/** يحط الكوكيز، يظبّط النافذة، يتأكد من الموبايل والبروكسي، ويفتح الرابط — كله على قناة واحدة. أي فشل هنا مش بيقفل الجلسة. */
+async function drive(send: Send, o: { startUrl: string; cookies: CdpCookie[]; mobile: boolean; proxy: boolean; country?: string | null }): Promise<string[]> {
+  const warns: string[] = [];
+  if (o.cookies.length) {
+    try { await send("Storage.setCookies", { cookies: o.cookies }); }
+    catch (e) { warns.push(`الكوكيز ما اتضافتش (${e instanceof Error ? e.message : e})`); }
+  }
+  // فحوصات (الموبايل + الـ IP) على الصفحة الفاضية — فشلها بيطلع تحذير بس
+  try {
+    await onPage(send, async (sessionId, targetId) => {
+      try { await setWindow(send, targetId, o.mobile); } catch (e) { warns.push(`ضبط حجم النافذة فشل (${e instanceof Error ? e.message : e})`); }
       if (o.mobile) {
-        // تحقق فعلي من الصفحة (مش من Browser.getVersion): الـ UA واللمس لازم يبقوا موبايل بعد تطبيق الـ Emulation
-        try {
-          const r = await send("Runtime.evaluate", {
-            expression: "navigator.userAgent+'|'+navigator.maxTouchPoints+'|'+matchMedia('(pointer:coarse)').matches", returnByValue: true,
-          }, sessionId);
-          const [ua, touch, coarse] = String(r?.result?.value ?? "").split("|");
-          if (!/Mobile|Android|iPhone/i.test(ua || "")) warns.push("وضع الموبايل ما اتطبّقش (الـ User-Agent لسه كمبيوتر)");
-          else if (!(Number(touch) > 0) || coarse !== "true") warns.push("الـ User-Agent موبايل بس اللمس مش متفعّل");
-        } catch { /* تجاهل */ }
+        const r = await send("Runtime.evaluate", {
+          expression: "navigator.userAgent+'|'+navigator.maxTouchPoints+'|'+matchMedia('(pointer:coarse)').matches", returnByValue: true,
+        }, sessionId);
+        const [ua, touch, coarse] = String(r?.result?.value ?? "").split("|");
+        if (!/Mobile|Android|iPhone/i.test(ua || "")) warns.push("وضع الموبايل ما اتطبّقش (الـ User-Agent لسه كمبيوتر)");
+        else if (!(Number(touch) > 0) || coarse !== "true") warns.push("الـ User-Agent موبايل بس اللمس مش متفعّل");
       }
       if (o.proxy) {
-        try {
-          const [ip, cc] = (await checkIp(send)).split("|");
-          if (!ip) warns.push("البروكسي: مفيش رد من خدمات فحص الـ IP — غالبًا البروكسي مش شغال (بيانات الدخول أو الـ host/port)");
-          else if (o.country && cc && cc.toUpperCase() !== o.country.toUpperCase()) warns.push(`البروكسي شغال بس الـ IP من ${cc} مش ${o.country} (${ip})`);
-          else warns.push(`IP: ${ip}${cc ? " · " + cc : ""}`);
-        } catch (e) { warns.push(`البروكسي: فشل فحص الـ IP (${e instanceof Error ? e.message : e})`); }
+        const [ip, cc] = (await checkIp(send, sessionId)).split("|");
+        if (!ip) warns.push("البروكسي: مفيش رد من خدمات فحص الـ IP — غالبًا البروكسي مش شغال (بيانات الدخول أو الـ host/port)");
+        else if (o.country && cc && cc.toUpperCase() !== o.country.toUpperCase()) warns.push(`البروكسي شغال بس الـ IP من ${cc} مش ${o.country} (${ip})`);
+        else warns.push(`IP: ${ip}${cc ? " · " + cc : ""}`);
       }
-      await send("Page.navigate", { url: o.startUrl }, sessionId);
     });
-  } catch (e) {
-    warns.push(`الجلسة اتفتحت بس التحكم فيها فشل (${e instanceof Error ? e.message : e})`);
+  } catch (e) { warns.push(`الفحص فشل (${e instanceof Error ? e.message : e})`); }
+
+  // التنقل: لو مفيش صفحة نقدر نكلّمها، نفتح تاب جديد بالرابط مباشرة (بيتطبّق عليه الموبايل أوتوماتيك من الـ keeper)
+  try { await onPage(send, (sessionId) => send("Page.navigate", { url: o.startUrl }, sessionId)); }
+  catch (e) {
+    try { await send("Target.createTarget", { url: o.startUrl }); warns.push("الصفحة الأصلية ما ردّتش فاتفتح الرابط في تاب جديد"); }
+    catch (e2) { warns.push(`فتح الرابط فشل (${e2 instanceof Error ? e2.message : e2})`); }
   }
   return warns;
 }
@@ -396,7 +403,10 @@ export async function createSession(cfg: Config, o: CreateOpts) {
     }
 
     const startUrl = o.start_url || "about:blank";
-    warns.push(...(await drive(address, { startUrl, cookies: toCdpCookies(o.cookies, startUrl), mobile, proxy: !!o.proxy_url, country: cc || null })));
+    const dsend = (mobile ? keeperSend(address) : null);
+    const dopts = { startUrl, cookies: toCdpCookies(o.cookies, startUrl), mobile, proxy: !!o.proxy_url, country: cc || null };
+    try { warns.push(...(dsend ? await drive(dsend, dopts) : await withCdp(address, (send) => drive(send, dopts)))); }
+    catch (e) { warns.push(`الجلسة اتفتحت بس التحكم فيها فشل (${e instanceof Error ? e.message : e})`); }
     return { session_id: address, live_url, mock: false, warning: warns.length ? warns.join(" · ") : null, cbl: String(body.Label), cc };
   } catch (e) {
     await closeSession(cfg, address);

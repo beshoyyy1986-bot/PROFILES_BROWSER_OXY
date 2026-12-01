@@ -116,6 +116,11 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
                   <div className="fields">
                     <label>الرابط اللي هيفتح</label>
                     <input className="ltr" value={s.start_url} placeholder={cfg?.default_start_url} onChange={(e) => patch(i, { start_url: e.target.value })} />
+                    <label>نوع المتصفح</label>
+                    <select value={s.device} onChange={(e) => patch(i, { device: e.target.value as SlotForm["device"] })}>
+                      <option value="mobile">وضع الهاتف</option>
+                      <option value="desktop">متصفح عادي (كمبيوتر)</option>
+                    </select>
                     <label>البروكسي</label>
                     <select value={s.proxy_mode} onChange={(e) => patch(i, { proxy_mode: e.target.value as SlotForm["proxy_mode"] })}>
                       <option value="none">بدون بروكسي</option>
