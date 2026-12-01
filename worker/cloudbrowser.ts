@@ -8,9 +8,11 @@ const getIn = (d: any, path: string) =>
 export const isMock = (cfg: Config) => cfg.cloudbrowser.mock_mode || !cfg.cloudbrowser.api_key;
 
 function headers(cfg: Config) {
-  const cb = cfg.cloudbrowser;
+  // الـ API الحقيقي: Authorization: Bearer <token>. مش بنعتمد على auth_header/auth_prefix المخزّنين:
+  // حفظ الإعدادات بيعمل trim() فـ "Bearer " كانت بتتحفظ "Bearer" من غير مسافة → هيدر "Bearer<token>" → 401.
+  const key = (cfg.cloudbrowser.api_key || "").trim().replace(/^bearer\s+/i, "").replace(/\s+/g, "");
   const h: Record<string, string> = { "Content-Type": "application/json" };
-  if (cb.api_key) h[cb.auth_header || "Authorization"] = `${cb.auth_prefix ?? "Bearer "}${cb.api_key}`;
+  if (key) h["Authorization"] = `Bearer ${key}`;
   return h;
 }
 
