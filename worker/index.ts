@@ -154,17 +154,6 @@ async function handle(req: Request, env: Env): Promise<Response> {
   }
 
   // ───── الأدمن ─────
-  if (path === "/api/admin/recover" && method === "POST") {
-    const token = env.ADMIN_RESET_TOKEN;
-    const presented = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "");
-    if (!token || !safeEqual(presented, token)) return json({ ok: false }, 404);
-    const { password } = await body();
-    const nextPassword = String(password || "");
-    if (nextPassword.length < 12) return json({ ok: false, error: "كلمة المرور قصيرة" }, 400);
-    await saveConfig(env, { ...cfg, admin_password_hash: await hashPassword(nextPassword), secret: randomHex(32) });
-    return json({ ok: true });
-  }
-
   if (path === "/api/admin/login" && method === "POST") {
     await new Promise((r) => setTimeout(r, 600)); // إبطاء محاولات التخمين
     const { password } = await body();

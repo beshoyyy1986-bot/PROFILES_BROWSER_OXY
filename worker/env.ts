@@ -10,5 +10,4 @@ export interface Env {
   SUPABASE_URL: string;
   SUPABASE_ANON_KEY: string;
   BROWZRI_DB_RPC_SECRET: string;
-  ADMIN_RESET_TOKEN?: string;
 }
