@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { buildSiteProxyUrl, closeSession, createSession, CloudBrowserError, fitWindow, normalizeCustomProxy } from "./cloudbrowser";
+import { buildSiteProxyUrl, closeSession, createSession, CloudBrowserError, emuFor, ensureKeeper, fitWindow, normalizeCustomProxy } from "./cloudbrowser";
 import { getConfig } from "./config";
 import type { Env } from "./env";
 
@@ -11,6 +11,8 @@ export interface Slot {
   status: "empty" | "open" | "closed" | "error";
   session_id: string | null; live_url: string | null; mock: boolean; error: string | null; label: string | null;
   device: SlotDevice; warning: string | null;
+  /** معلومات داخلية لإعادة وصل قناة وضع الموبايل لو الـ Durable Object اتعمله restart. */
+  cbl?: string | null; cc?: string | null;
 }
 interface State {
   active: boolean; started_at: number | null; expires_at: number | null; duration_minutes: number;
@@ -70,8 +72,23 @@ export class UserSession extends DurableObject<Env> {
     };
   }
 
+  private reviving = false;
+  /** لو قناة وضع الموبايل وقعت (restart/deploy) نرجّعها — من غير ما نعطّل رد الـ state. */
+  private reviveKeepers(s: State) {
+    if (this.reviving || !s.active) return;
+    const todo = SLOT_IDS.map((id) => s.slots[id]).filter((sl) => sl.status === "open" && !sl.mock && sl.device !== "desktop" && sl.session_id && sl.cbl);
+    if (!todo.length) return;
+    this.reviving = true;
+    this.ctx.waitUntil((async () => {
+      try { await Promise.all(todo.map((sl) => ensureKeeper(sl.session_id!, emuFor(sl.cbl!, sl.cc || "")).catch(() => [])));
+      } finally { this.reviving = false; }
+    })());
+  }
+
   async getState(): Promise<PublicState> {
-    return this.pub(await this.expireIfNeeded(await this.load()));
+    const s = await this.expireIfNeeded(await this.load());
+    this.reviveKeepers(s);
+    return this.pub(s);
   }
 
   async start(slotsCfg: Record<string, SlotInput>): Promise<{ ok: boolean; error: string | null; state: PublicState }> {
@@ -123,7 +140,7 @@ export class UserSession extends DurableObject<Env> {
             cookies, timeout_minutes: duration, device,
             label: `browzri-${id}-${crypto.randomUUID().slice(0, 8)}`,
           });
-          return { status: "open", session_id: r.session_id, live_url: r.live_url, mock: r.mock, error: null, label: label.join(" + "), device, warning: r.warning };
+          return { status: "open", session_id: r.session_id, live_url: r.live_url, mock: r.mock, error: null, label: label.join(" + "), device, warning: r.warning, cbl: r.cbl, cc: r.cc };
         } catch (e) {
           return emptySlot("error", e instanceof CloudBrowserError ? e.message : String(e));
         }
@@ -163,6 +180,7 @@ export class UserSession extends DurableObject<Env> {
     const sl = s.slots[id as SlotId];
     if (!sl || sl.status !== "open" || !sl.session_id) return { ok: false };
     const cfg = await getConfig(this.env);
+    this.reviveKeepers(s);
     return { ok: await fitWindow(cfg, sl.session_id, sl.device !== "desktop") };
   }
 

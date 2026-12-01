@@ -71,10 +71,9 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
     if (errs.length) flash(errs.join(" | "), "err");
   }
   async function closeSlot(id: string) { const r = await api<{ state: PublicState }>("/close/" + id, {}); if (!lost(r)) setState(r.state); }
-  /** بعد فتح عارض noVNC: نظبّط نافذة المتصفح البعيد على مقاس الشاشة (وبنعيد المحاولة بعد ثانية ونص). */
+  /** بعد فتح عارض noVNC: نظبّط نافذة المتصفح البعيد على مقاس الشاشة. الاتصال بالعارض ممكن ياخد كذا ثانية، فبنعيد المحاولة على فترات. */
   function fit(id: string) {
-    api("/fit/" + id, {}).catch(() => {});
-    setTimeout(() => { api("/fit/" + id, {}).catch(() => {}); }, 1500);
+    for (const ms of [0, 1500, 3500, 6000, 10000]) setTimeout(() => { api("/fit/" + id, {}).catch(() => {}); }, ms);
   }
   /** تفاصيل الـ IP مجرد معلومة؛ أي حاجة تانية تنبيه حقيقي. */
   const infoOnly = (w: string) =>
@@ -168,8 +167,9 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
             <div className={`viewers ${view}${open.length > 1 ? " two" : ""}`}>
               {open.map(([id, s]) => (
                 <div className="vw" key={s.session_id}>
-                  <div className="top"><span>الصفحة {id} — {s.label}{s.mock ? " (تجريبي)" : ""}{s.warning ? <i className="warnbadge" title={s.warning}>{infoOnly(s.warning) ? " ℹ" : " ⚠"}</i> : null}</span>
+                  <div className="top"><span>الصفحة {id} — {s.label}{s.mock ? " (تجريبي)" : ""}</span>
                     <button className="btn sm danger" onClick={() => closeSlot(id)}>إغلاق</button></div>
+                  {s.warning ? <div className="vwarn">{s.warning.split(" · ").map((w, k) => <span key={k} className={/^IP:/.test(w) || /^[A-Z]{2}$/.test(w) ? "chip info" : "chip bad"}>{w}</span>)}</div> : null}
                   <iframe src={s.live_url ?? undefined} title={`browzri-${id}`} onLoad={() => fit(id)} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" />
                 </div>
               ))}
