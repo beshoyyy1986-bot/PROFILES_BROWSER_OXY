@@ -31,6 +31,7 @@ export class UserStore extends DurableObject<Env> {
       headers: {
         apikey: this.env.SUPABASE_ANON_KEY,
         Authorization: `Bearer ${this.env.SUPABASE_ANON_KEY}`,
+        "Content-Profile": "public",
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ p_secret: this.env.BROWZRI_DB_RPC_SECRET, p_action: action, p_email: email, p_data: data }),
