@@ -2,16 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { makeApi, type AuthInfo, type PublicConfig, type PublicState } from "./api";
 import { AuthCard } from "./Auth";
 
-type ViewMode = "wide" | "phone";
 interface SlotForm { enabled: boolean; start_url: string; proxy_mode: "none" | "site" | "custom"; country: string; custom_proxy: string; cookies: string; device: "desktop" | "mobile" }
 
-const readView = (): ViewMode => { try { return localStorage.getItem("bz_view") === "phone" ? "phone" : "wide"; } catch { return "wide"; } };
 
 export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: string; header?: boolean }) {
   const api = useMemo(() => makeApi(apiBase), [apiBase]);
   const [cfg, setCfg] = useState<PublicConfig | null>(null);
   const [state, setState] = useState<PublicState | null>(null);
-  const [view, setViewState] = useState<ViewMode>(readView);
   const [remaining, setRemaining] = useState(0);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -23,7 +20,6 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
     { enabled: false, start_url: "", proxy_mode: "none", country: "EG", custom_proxy: "", cookies: "", device: "mobile" },
   ]);
 
-  const setView = (v: ViewMode) => { setViewState(v); try { localStorage.setItem("bz_view", v); } catch { /* ignore */ } };
   const flash = (msg: string, kind: "ok" | "err") => { setToast({ msg, kind }); setTimeout(() => setToast(null), 3500); };
   const patch = (i: number, p: Partial<SlotForm>) => setForm((f) => f.map((s, j) => (j === i ? { ...s, ...p } : s)));
 
@@ -88,13 +84,6 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
   const open = state ? Object.entries(state.slots).filter(([, s]) => s.status === "open") : [];
   const mm = String(Math.floor(remaining / 60)).padStart(2, "0"), ss = String(remaining % 60).padStart(2, "0");
 
-  const ViewSwitch = (
-    <div className="seg" role="group" aria-label="طريقة العرض">
-      <button className={view === "wide" ? "on" : ""} onClick={() => setView("wide")}>عرض كبير</button>
-      <button className={view === "phone" ? "on" : ""} onClick={() => setView("phone")}>هاتفين</button>
-    </div>
-  );
-
   const Hdr = header ? <div className="hdr"><img src="/header.png" alt="براوزري" /></div> : null;
   if (auth === null) return <div className="bz" dir="rtl">{Hdr}</div>;
   if (auth === false) return (
@@ -117,7 +106,6 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
           <div>
             <div className="bar panel intro">
               <div className="muted">افتح صفحة أو صفحتين في متصفح سحابي منفصل — الجلسة <b>{cfg?.duration_minutes ?? 30}</b> دقيقة وتتقفل تلقائي.</div>
-              {ViewSwitch}
             </div>
             <div className="grid2">
               {form.map((s, i) => (
@@ -128,11 +116,6 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
                   <div className="fields">
                     <label>الرابط اللي هيفتح</label>
                     <input className="ltr" value={s.start_url} placeholder={cfg?.default_start_url} onChange={(e) => patch(i, { start_url: e.target.value })} />
-                    <label>جهاز المتصفح</label>
-                    <select value={s.device} onChange={(e) => patch(i, { device: e.target.value as SlotForm["device"] })}>
-                      <option value="mobile">موبايل (بصمة جهاز حقيقي)</option>
-                      <option value="desktop">كمبيوتر</option>
-                    </select>
                     <label>البروكسي</label>
                     <select value={s.proxy_mode} onChange={(e) => patch(i, { proxy_mode: e.target.value as SlotForm["proxy_mode"] })}>
                       <option value="none">بدون بروكسي</option>
@@ -162,12 +145,12 @@ export function BrowzriTool({ apiBase = "/api", header = true }: { apiBase?: str
           <div>
             <div className="bar panel livebar">
               <div>الوقت المتبقي: <span className={"timer" + (remaining <= 120 ? " low" : "")}>{mm}:{ss}</span></div>
-              <div className="actions">{ViewSwitch}<button className="btn danger" onClick={reset}>Reset كامل</button></div>
+              <div className="actions"><button className="btn danger" onClick={reset}>Reset كامل</button></div>
             </div>
-            <div className={`viewers ${view}${open.length > 1 ? " two" : ""}`}>
+            <div className={`viewers${open.length > 1 ? " two" : ""}`}>
               {open.map(([id, s]) => (
                 <div className="vw" key={s.session_id}>
-                  <div className="top"><span>الصفحة {id} — {s.label}{s.mock ? " (تجريبي)" : ""}</span>
+                  <div className="top"><span>الصفحة {id} — {s.label}</span>
                     <button className="btn sm danger" onClick={() => closeSlot(id)}>إغلاق</button></div>
                   {s.warning ? <div className="vwarn">{s.warning.split(" · ").map((w, k) => <span key={k} className={/^IP:/.test(w) || /^[A-Z]{2}$/.test(w) ? "chip info" : "chip bad"}>{w}</span>)}</div> : null}
                   <iframe src={s.live_url ?? undefined} title={`browzri-${id}`} onLoad={() => fit(id)} allow="clipboard-read; clipboard-write; fullscreen; microphone; camera" />

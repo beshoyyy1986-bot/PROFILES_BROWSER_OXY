@@ -7,7 +7,7 @@ export interface Config {
   admin_password_hash: string;
   secret: string;
   cloudbrowser: {
-    enabled: boolean; mock_mode: boolean; base_url: string; api_key: string;
+    enabled: boolean; base_url: string; api_key: string;
     auth_header: string; auth_prefix: string;
     create_path: string; create_method: string; close_path: string; close_method: string;
     field_country: string; field_proxy_url: string; field_cookies: string; field_start_url: string; field_timeout: string;
@@ -30,7 +30,7 @@ export const DEFAULT_COUNTRIES: Country[] = [
 
 const DEFAULTS: Omit<Config, "admin_password_hash" | "secret"> = {
   cloudbrowser: {
-    enabled: true, mock_mode: true, base_url: "https://production.cloudbrowser.ai", api_key: "",
+    enabled: true, base_url: "https://production.cloudbrowser.ai", api_key: "",
     auth_header: "Authorization", auth_prefix: "Bearer ",
     create_path: "/v1/sessions", create_method: "POST", close_path: "/v1/sessions/{id}", close_method: "DELETE",
     field_country: "proxy_country", field_proxy_url: "proxy_url", field_cookies: "cookies",
@@ -38,8 +38,8 @@ const DEFAULTS: Omit<Config, "admin_password_hash" | "secret"> = {
     resp_field_id: "id", resp_field_live_url: "live_url", request_timeout_seconds: 20,
   },
   site_proxy: {
-    enabled: true, host: "pr.example-provider.io", port: 7777, scheme: "http",
-    user: "customer-example", password: "", template: "{user}-cc-{cc}", sticky: true, sesstime: 30,
+    enabled: true, host: "pr.oxylabs.io", port: 7777, scheme: "http",
+    user: "customer-mobile_1055e167", password: "", template: "{user}-cc-{cc}", sticky: true, sesstime: 30,
   },
   session: { duration_minutes: 30, default_start_url: "https://www.google.com" },
   countries: DEFAULT_COUNTRIES,
@@ -69,8 +69,13 @@ export class ConfigStore extends DurableObject<Env> {
           ...structuredClone(DEFAULTS),
         };
         await ctx.storage.put("cfg", cfg);
-      } else if (mergeDefaults(cfg, DEFAULTS)) {
-        await ctx.storage.put("cfg", cfg);
+      } else {
+        let changed = mergeDefaults(cfg, DEFAULTS);
+        // إعدادات المثال القديمة → بيانات Oxylabs الحقيقية (الباسورد بس بيتكتب من لوحة الأدمن)
+        if (cfg.site_proxy?.host === "pr.example-provider.io") {
+          cfg.site_proxy.host = DEFAULTS.site_proxy.host; cfg.site_proxy.port = DEFAULTS.site_proxy.port; cfg.site_proxy.user = DEFAULTS.site_proxy.user; changed = true;
+        }
+        if (changed) await ctx.storage.put("cfg", cfg);
       }
     });
   }

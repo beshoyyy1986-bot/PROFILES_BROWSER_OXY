@@ -9,7 +9,6 @@ const MAIN: F[] = [
   { s: "cloudbrowser", k: "api_key", label: "مفتاح الـ API", type: "password" },
   { s: "cloudbrowser", k: "base_url", label: "الرابط الأساسي (base_url)" },
   { s: "cloudbrowser", k: "enabled", label: "الأداة شغالة للمستخدمين", type: "bool" },
-  { s: "cloudbrowser", k: "mock_mode", label: "وضع تجريبي (بدون اتصال حقيقي)", type: "bool" },
 ];
 const ADV: F[] = [
   { s: "cloudbrowser", k: "auth_header", label: "اسم هيدر التوثيق" }, { s: "cloudbrowser", k: "auth_prefix", label: "بادئة المفتاح" },
@@ -70,7 +69,7 @@ export function BrowzriAdmin({ apiBase = "/api", header = true }: { apiBase?: st
     setMsg((m) => ({ ...m, test: "جاري الاختبار..." }));
     if (!(await save())) return;
     const r = await api("/admin/test", {});
-    setMsg((m) => ({ ...m, test: r.ok ? (r.mock ? "نجح (وضع تجريبي — مفيش اتصال حقيقي)" : "نجح — الجلسة اتفتحت واتقفلت") : "فشل: " + r.error }));
+    setMsg((m) => ({ ...m, test: r.ok ? "نجح — الجلسة اتفتحت واتقفلت" : "فشل: " + r.error }));
   }
   async function changePw() {
     const r = await api("/admin/password", { current: pwForm.current, new: pwForm.next });

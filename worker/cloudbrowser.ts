@@ -12,7 +12,6 @@ export class CloudBrowserError extends Error {
 const getIn = (d: any, path: string) =>
   path.split(".").reduce((cur, p) => (cur && typeof cur === "object" && p in cur ? cur[p] : undefined), d);
 
-export const isMock = (cfg: Config) => cfg.cloudbrowser.mock_mode || !cfg.cloudbrowser.api_key;
 
 function headers(cfg: Config) {
   // الـ API الحقيقي: Authorization: Bearer <token>. مش بنعتمد على auth_header/auth_prefix المخزّنين:
@@ -166,7 +165,6 @@ async function setWindow(send: Send, targetId: string, mobile: boolean) {
 
 /** يعيد ضبط نافذة المتصفح على حجم شاشة الـ VNC الحالية (بتتنادى بعد ما العارض يفتح ويغيّر حجم الشاشة). */
 export async function fitWindow(cfg: Config, address: string, mobile: boolean): Promise<boolean> {
-  if (isMock(cfg) || address.startsWith("mock-")) return true;
   try {
     await withCdp(address, async (send) => {
       const { targetInfos } = await send("Target.getTargets");
@@ -348,13 +346,7 @@ async function drive(address: string, o: { startUrl: string; cookies: CdpCookie[
 }
 
 export async function createSession(cfg: Config, o: CreateOpts) {
-  if (isMock(cfg)) {
-    return {
-      session_id: `mock-${crypto.randomUUID().slice(0, 10)}`,
-      live_url: "/mock?u=" + encodeURIComponent(o.start_url || ""),
-      mock: true, warning: null as string | null, cbl: null as string | null, cc: null as string | null,
-    };
-  }
+  if (!(cfg.cloudbrowser.api_key || "").trim()) throw new CloudBrowserError("مفتاح CloudBrowser مش متحط — ادخل /admin وحطه في خانة مفتاح الـ API");
   const mobile = o.device !== "desktop";
   const cc = (o.country || "").toUpperCase();
   const info = COUNTRY[cc];
@@ -413,7 +405,6 @@ export async function createSession(cfg: Config, o: CreateOpts) {
 }
 
 export async function closeSession(cfg: Config, id: string): Promise<boolean> {
-  if (isMock(cfg) || id.startsWith("mock-")) return true;
   stopKeeper(id);
   try { await api(cfg, "Close", { address: id }); return true; } catch { return false; }
 }
