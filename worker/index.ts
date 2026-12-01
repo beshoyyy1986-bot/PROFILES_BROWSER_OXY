@@ -60,6 +60,7 @@ async function authUser(req: Request, env: Env, cfg: Config): Promise<AuthResult
   const st = userStatus(user);
   if (st === "disabled") return fail(REG_ERR.disabled, "disabled", email);
   if (st === "expired") return fail(REG_ERR.expired, "expired", email);
+  await env.USER_STORE.get(env.USER_STORE.idFromName("global")).touch(email);
   return { ok: true, user };
 }
 
@@ -132,7 +133,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       return json({ ok: false, error: "الإيميل أو كلمة المرور غلط — ولو لسه ما عملتش حساب، اختار \"حساب جديد\"." }, 401);
     const st = userStatus(u);
     if (st === "disabled" || st === "expired") return json({ ok: false, error: REG_ERR[st] }, 403);
-    await store().touch(e);
+    await store().markLogin(e);
     return json({ ok: true, email: e, expires_at: u.expires_at }, 200, { "Set-Cookie": await authCookie(cfg, e) });
   }
   if (path === "/api/auth/logout" && method === "POST") return json({ ok: true }, 200, { "Set-Cookie": setCookie(AUTH_COOKIE, "", 0) });
@@ -173,7 +174,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       const list = (await store().list()).sort((a, b) => b.created_at - a.created_at);
       return json({ ok: true, subscribers: list.map((u) => ({
         email: u.email, status: userStatus(u), registered: !!u.password_hash,
-        expires_at: u.expires_at, created_at: u.created_at, last_login: u.last_login,
+        expires_at: u.expires_at, created_at: u.created_at, last_login: u.last_login, last_active_at: u.last_active_at,
       })) });
     }
     if (path === "/api/admin/subscribers/add" && method === "POST") {

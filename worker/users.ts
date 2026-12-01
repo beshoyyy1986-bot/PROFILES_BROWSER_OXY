@@ -3,11 +3,12 @@ import type { Env } from "./env";
 
 export interface User {
   email: string;
-  password_hash: string | null; // null = مشترك لسه ما عملش حساب
+  password_hash: string | null;
   created_at: number;
-  expires_at: number | null; // null = اشتراك مفتوح بدون انتهاء
+  expires_at: number | null;
   disabled: boolean;
   last_login: number | null;
+  last_active_at: number | null;
 }
 export type UserStatus = "pending" | "active" | "expired" | "disabled";
 
@@ -18,55 +19,65 @@ export function userStatus(u: User, now = Date.now()): UserStatus {
 }
 
 const DAY = 86_400_000;
-const key = (email: string) => "u:" + email;
+const ACTIVITY_INTERVAL = 60_000;
+const SECRET_PREFIX = "activity:";
 
-/** مخزن المشتركين — Durable Object واحد عالمي. المفتاح هو الإيميل (lowercase). */
+/** واجهة RPC إلى Supabase؛ بيانات المشتركين وكلمات المرور المجزأة محفوظة في Postgres. */
 export class UserStore extends DurableObject<Env> {
-  async get(email: string): Promise<User | null> {
-    return (await this.ctx.storage.get<User>(key(email))) ?? null;
+  private async rpc<T>(action: string, email: string | null = null, data: Record<string, unknown> = {}): Promise<T> {
+    const url = this.env.SUPABASE_URL.replace(/\/+$/, "");
+    const response = await fetch(`${url}/rest/v1/rpc/browzri_user_store`, {
+      method: "POST",
+      headers: {
+        apikey: this.env.SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${this.env.SUPABASE_ANON_KEY}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ p_secret: this.env.BROWZRI_DB_RPC_SECRET, p_action: action, p_email: email, p_data: data }),
+    });
+    if (!response.ok) throw new Error(`Supabase subscriber RPC failed (${response.status}, ${action})`);
+    return await response.json() as T;
   }
-  async list(): Promise<User[]> {
-    return [...(await this.ctx.storage.list<User>({ prefix: "u:" })).values()];
+
+  get(email: string): Promise<User | null> {
+    return this.rpc<User | null>("get", email);
   }
-  async add(emails: string[], expires_at: number | null): Promise<{ added: number; existing: number }> {
-    let added = 0, existing = 0;
-    for (const email of emails) {
-      if (await this.ctx.storage.get(key(email))) { existing++; continue; }
-      const u: User = { email, password_hash: null, created_at: Date.now(), expires_at, disabled: false, last_login: null };
-      await this.ctx.storage.put(key(email), u);
-      added++;
-    }
-    return { added, existing };
+
+  list(): Promise<User[]> {
+    return this.rpc<User[]>("list");
   }
-  /** إنشاء الباسورد لأول مرة — مسموح بس لو الإيميل مضاف كمشترك وفعّال. */
-  async register(email: string, password_hash: string): Promise<{ ok: true; expires_at: number | null } | { ok: false; code: "not_subscribed" | "disabled" | "expired" | "exists" }> {
-    const u = await this.get(email);
-    if (!u) return { ok: false, code: "not_subscribed" };
-    const st = userStatus(u);
-    if (st === "disabled") return { ok: false, code: "disabled" };
-    if (st === "expired") return { ok: false, code: "expired" };
-    if (u.password_hash) return { ok: false, code: "exists" };
-    u.password_hash = password_hash;
-    u.last_login = Date.now();
-    await this.ctx.storage.put(key(email), u);
-    return { ok: true, expires_at: u.expires_at };
+
+  add(emails: string[], expires_at: number | null): Promise<{ added: number; existing: number }> {
+    return this.rpc("add", null, { emails, expires_at });
   }
+
+  register(email: string, password_hash: string): Promise<{ ok: true; expires_at: number | null } | { ok: false; code: "not_subscribed" | "disabled" | "expired" | "exists" }> {
+    return this.rpc("register", email, { password_hash });
+  }
+
+  /** يُسجل نجاح تسجيل الدخول ويحدّث آخر نشاط. */
+  async markLogin(email: string): Promise<void> {
+    await this.rpc("login", email);
+    await this.ctx.storage.put(SECRET_PREFIX + email, Date.now());
+  }
+
+  /** يحدّث last_active_at مرة واحدة على الأكثر كل دقيقة لكل مشترك. */
   async touch(email: string): Promise<void> {
-    const u = await this.get(email);
-    if (u) { u.last_login = Date.now(); await this.ctx.storage.put(key(email), u); }
+    const key = SECRET_PREFIX + email;
+    const now = Date.now();
+    const last = await this.ctx.storage.get<number>(key);
+    if (last && now - last < ACTIVITY_INTERVAL) return;
+    await this.rpc("touch", email);
+    await this.ctx.storage.put(key, now);
   }
-  /** add_days: يزوّد من تاريخ الانتهاء الحالي (أو من النهارده لو منتهي). expires_at = null يخليه مفتوح. */
-  async patch(email: string, p: { add_days?: number; expires_at?: number | null; disabled?: boolean; clear_password?: boolean }): Promise<User | null> {
-    const u = await this.get(email);
-    if (!u) return null;
-    if (typeof p.add_days === "number") u.expires_at = Math.max(Date.now(), u.expires_at ?? 0) + p.add_days * DAY;
-    if (p.expires_at !== undefined) u.expires_at = p.expires_at;
-    if (typeof p.disabled === "boolean") u.disabled = p.disabled;
-    if (p.clear_password) u.password_hash = null;
-    await this.ctx.storage.put(key(email), u);
-    return u;
+
+  patch(email: string, patch: { add_days?: number; expires_at?: number | null; disabled?: boolean; clear_password?: boolean }): Promise<User | null> {
+    return this.rpc<User | null>("patch", email, patch);
   }
+
   async remove(email: string): Promise<boolean> {
-    return this.ctx.storage.delete(key(email));
+    const result = await this.rpc<{ ok: boolean }>("remove", email);
+    await this.ctx.storage.delete(SECRET_PREFIX + email);
+    return result.ok;
   }
 }

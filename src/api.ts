@@ -27,5 +27,5 @@ export interface AuthInfo { email: string; expires_at: number | null }
 export type SubStatus = "pending" | "active" | "expired" | "disabled";
 export interface Subscriber {
   email: string; status: SubStatus; registered: boolean;
-  expires_at: number | null; created_at: number; last_login: number | null;
+  expires_at: number | null; created_at: number; last_login: number | null; last_active_at: number | null;
 }
