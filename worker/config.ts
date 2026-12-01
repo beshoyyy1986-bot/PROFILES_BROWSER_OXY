@@ -29,7 +29,7 @@ export const DEFAULT_COUNTRIES: Country[] = [
 
 const DEFAULTS: Omit<Config, "admin_password_hash" | "secret"> = {
   cloudbrowser: {
-    enabled: true, mock_mode: true, base_url: "https://api.cloudbrowser.ai", api_key: "",
+    enabled: true, mock_mode: true, base_url: "https://production.cloudbrowser.ai", api_key: "",
     auth_header: "Authorization", auth_prefix: "Bearer ",
     create_path: "/v1/sessions", create_method: "POST", close_path: "/v1/sessions/{id}", close_method: "DELETE",
     field_country: "proxy_country", field_proxy_url: "proxy_url", field_cookies: "cookies",
